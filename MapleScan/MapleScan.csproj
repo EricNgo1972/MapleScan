@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ApplicationIcon>Images\maple.ico</ApplicationIcon>
+    <RootNamespace>MapleScan</RootNamespace>
+    <AssemblyName>MapleScan</AssemblyName>
+    <Version>1.0.0</Version>
+    <Product>MapleScan</Product>
+    <Description>Desktop scanner bridge for MapleKiosk DocFlow</Description>
+    <Company>SPC</Company>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="PdfSharpCore" Version="1.3.67" />
+    <!-- Svg.NET renders the toolbar SVGs to System.Drawing.Bitmap at runtime
+         so we keep the original vector files as source-of-truth and let WinForms
+         choose the right pixel size for the user's DPI. -->
+    <PackageReference Include="Svg" Version="3.4.7" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- All toolbar / button SVGs are embedded resources loaded by IconLoader. -->
+    <EmbeddedResource Include="Images\*.svg" />
+    <!-- The .ico is referenced as both the assembly icon (above) and the
+         form icon (loaded via stream below). Mark it as a resource so a
+         framework-dependent publish carries it along. -->
+  </ItemGroup>
+
+</Project>
