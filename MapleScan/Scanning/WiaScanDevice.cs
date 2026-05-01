@@ -13,14 +13,25 @@ namespace MapleScan.Scanning;
 public sealed class WiaScanDevice : IScanDevice
 {
     private const int ScannerDeviceType = 1;
-    private const string WiaJpegFormat = "{B96B3CAB-0728-11D3-9D7B-0000F81EF32E}";
+
+    // WIA imaging-format GUIDs from wiadef.h. PNG keeps 1-bit B&W lossless and
+    // compresses an A4 page down to ~20-50 KB — JPEG would force the data back
+    // up to 8-bit and inflate file size 5-10×, while BMP isn't compressed at all.
+    private const string WiaPngFormat = "{B96B3CAF-0728-11D3-9D7B-0000F81EF32E}";
+
+    // WIA scan-property IDs from wiadef.h.
     private const int HorizontalResolutionPropertyId = 6147;
-    private const int VerticalResolutionPropertyId = 6148;
-    private const int CurrentIntentPropertyId = 6146;
-    private const int BitsPerPixelPropertyId = 4104;
-    private const int DefaultScanDpi = 200;
-    private const int DefaultBitsPerPixel = 8;
-    private const int GrayscaleIntent = 0x00000002;
+    private const int VerticalResolutionPropertyId   = 6148;
+    private const int CurrentIntentPropertyId        = 6146;
+    private const int BitsPerPixelPropertyId         = 4104;
+
+    // Tuned for downstream OCR: 200 DPI is Tesseract's lower bound for clean
+    // body text; 1-bit B&W with the "text" intent triggers the driver's
+    // contrast-optimised threshold curve so faint print survives. Drivers that
+    // can't honour 1-bit fall back silently to grayscale — still OCR-friendly.
+    private const int DefaultScanDpi      = 200;
+    private const int DefaultBitsPerPixel = 1;
+    private const int TextIntent          = 0x00000004;
 
     public async Task ScanPageAsync(string outputFilePath, CancellationToken cancellationToken)
     {
@@ -100,7 +111,7 @@ public sealed class WiaScanDevice : IScanDevice
             {
                 try
                 {
-                    imageFile = ((dynamic)commonDialog).ShowTransfer(item, WiaJpegFormat, false);
+                    imageFile = ((dynamic)commonDialog).ShowTransfer(item, WiaPngFormat, false);
                     break;
                 }
                 catch when (attempt == 0)
@@ -132,10 +143,13 @@ public sealed class WiaScanDevice : IScanDevice
     {
         ArgumentNullException.ThrowIfNull(item);
         var properties = (dynamic)item.Properties;
+        // Set Intent first — some drivers reset BitsPerPixel + DPI to their
+        // intent-derived defaults when intent changes, so configuring it last
+        // would overwrite our explicit choices.
+        SetWiaProperty(properties, CurrentIntentPropertyId,        TextIntent);
         SetWiaProperty(properties, HorizontalResolutionPropertyId, DefaultScanDpi);
-        SetWiaProperty(properties, VerticalResolutionPropertyId, DefaultScanDpi);
-        SetWiaProperty(properties, CurrentIntentPropertyId, GrayscaleIntent);
-        SetWiaProperty(properties, BitsPerPixelPropertyId, DefaultBitsPerPixel);
+        SetWiaProperty(properties, VerticalResolutionPropertyId,   DefaultScanDpi);
+        SetWiaProperty(properties, BitsPerPixelPropertyId,         DefaultBitsPerPixel);
     }
 
     private static void SetWiaProperty(dynamic properties, int propertyId, int value)

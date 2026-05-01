@@ -5,19 +5,18 @@ namespace MapleScan.UI;
 
 /// <summary>
 /// Hand-drawn glyph icons used where the bundled SVG set doesn't cover the
-/// action — currently the toolbar's <em>Add page</em> (green plus) and
-/// <em>Remove</em> (red minus). Drawn into a Bitmap so the toolbar can treat
-/// them identically to <see cref="IconLoader"/> output.
+/// action — currently the toolbar's <em>Remove</em> (page outline + red
+/// minus badge). Drawn into a Bitmap so the toolbar can treat it identically
+/// to <see cref="IconLoader"/> output.
 /// </summary>
 [SupportedOSPlatform("windows")]
 public static class GlyphIcons
 {
     private static readonly Dictionary<string, Bitmap> _cache = new(StringComparer.Ordinal);
 
-    public static Bitmap PageAdd(int size)    => Get($"add|{size}",    size, plus: true,  Color.FromArgb(0x03, 0x9C, 0x23));
-    public static Bitmap PageRemove(int size) => Get($"remove|{size}", size, plus: false, Color.FromArgb(0xD1, 0x1C, 0x1C));
+    public static Bitmap PageRemove(int size) => Get($"remove|{size}", size, Color.FromArgb(0xD1, 0x1C, 0x1C));
 
-    private static Bitmap Get(string key, int size, bool plus, Color color)
+    private static Bitmap Get(string key, int size, Color color)
     {
         if (_cache.TryGetValue(key, out var cached)) return cached;
 
@@ -73,8 +72,6 @@ public static class GlyphIcons
             var cy = badgeRect.Y + badgeRect.Height / 2f;
             var arm = badgeRect.Width / 3.6f;
             g.DrawLine(glyphPen, cx - arm, cy, cx + arm, cy);
-            if (plus)
-                g.DrawLine(glyphPen, cx, cy - arm, cx, cy + arm);
         }
 
         _cache[key] = bmp;

@@ -25,7 +25,6 @@ public sealed class MainForm : Form
     // Top toolbar
     private readonly ToolStrip _toolbar = new();
     private readonly ToolStripButton _btnScan = new("Scan");
-    private readonly ToolStripButton _btnAddPage = new("Add page");
     private readonly ToolStripButton _btnRemove = new("Remove");
     private readonly ToolStripButton _btnUp = new("Move up");
     private readonly ToolStripButton _btnDown = new("Move down");
@@ -80,25 +79,22 @@ public sealed class MainForm : Form
         // Toolbar — bigger icons + text and explicit padding so buttons don't
         // crowd each other on high-DPI displays.
         const int IconPx = 20;
+        // Scan always appends to the current session — capturing the first
+        // page on a fresh session and adding to an in-progress one share the
+        // same gesture, so a single button covers both.
         _btnScan.Image     = IconLoader.Load("scan",     IconPx);
-        // Page-edit pair: same page-shape glyph, green "+" badge for add,
-        // red "−" badge for remove. Visually paired so the toolbar makes the
-        // grouping obvious.
-        _btnAddPage.Image  = GlyphIcons.PageAdd(IconPx);
         _btnRemove.Image   = GlyphIcons.PageRemove(IconPx);
         // Same chevron asset rotated; keeps both arrows visually consistent.
         _btnUp.Image       = IconLoader.Load("first",    IconPx, RotateFlipType.Rotate270FlipNone);
         _btnDown.Image     = IconLoader.Load("first",    IconPx, RotateFlipType.Rotate90FlipNone);
         _btnSettings.Image = IconLoader.Load("settings", IconPx);
 
-        // Group order: Scan | Add page · Remove | Move up · Move down | Settings · About.
+        // Group order: Scan | Remove · Move up · Move down | Settings · About.
         _toolbar.Items.AddRange(new ToolStripItem[]
         {
             _btnScan,
             new ToolStripSeparator(),
-            _btnAddPage, _btnRemove,
-            new ToolStripSeparator(),
-            _btnUp, _btnDown,
+            _btnRemove, _btnUp, _btnDown,
             new ToolStripSeparator(),
             _btnSettings, _btnAbout,
         });
@@ -208,8 +204,7 @@ public sealed class MainForm : Form
 
     private void WireEvents()
     {
-        _btnScan.Click       += async (_, _) => await ScanAsync(startNew: true);
-        _btnAddPage.Click    += async (_, _) => await ScanAsync(startNew: false);
+        _btnScan.Click       += async (_, _) => await ScanAsync();
         _btnRemove.Click     += (_, _) => RemoveSelectedPage();
         _btnUp.Click         += (_, _) => MoveSelectedPage(-1);
         _btnDown.Click       += (_, _) => MoveSelectedPage(+1);
@@ -248,7 +243,7 @@ public sealed class MainForm : Form
         }
     }
 
-    private async Task ScanAsync(bool startNew)
+    private async Task ScanAsync()
     {
         if (string.IsNullOrWhiteSpace(_settings.ServerUrl) || string.IsNullOrWhiteSpace(_settings.ApiKey))
         {
@@ -259,18 +254,12 @@ public sealed class MainForm : Form
             return;
         }
 
-        if (startNew)
-        {
-            _session?.Dispose();
-            _session = new ScanSession();
-            _pagesList.Items.Clear();
-            _thumbs.Images.Clear();
-            _preview.Image?.Dispose();
-            _preview.Image = null;
-            _trackLink.Visible = false;
-        }
-
+        // Single-button model: each click captures another page and appends
+        // it to the session. To start a new document, finish uploading or
+        // hit Remove on the existing pages — there's no "start over" button
+        // because that's exactly what those two flows already do.
         _session ??= new ScanSession();
+        _trackLink.Visible = false;
         SetStatus("Scanning…");
         try
         {
@@ -503,7 +492,6 @@ public sealed class MainForm : Form
     private void UpdateButtons()
     {
         var hasPages = _session is { Count: > 0 };
-        _btnAddPage.Enabled = hasPages;
         _btnRemove.Enabled = hasPages;
         _btnUp.Enabled = hasPages;
         _btnDown.Enabled = hasPages;

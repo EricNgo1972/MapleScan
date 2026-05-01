@@ -24,7 +24,9 @@ public sealed class ScanSession : IDisposable
     public string AllocatePagePath()
     {
         var index = _pagePaths.Count + 1;
-        var path = Path.Combine(WorkingFolder, $"{index:D4}.jpg");
+        // PNG matches the WIA driver's output format (1-bit B&W with deflate)
+        // and keeps lossless compression for the OCR-bound pipeline.
+        var path = Path.Combine(WorkingFolder, $"{index:D4}.png");
         return path;
     }
 
