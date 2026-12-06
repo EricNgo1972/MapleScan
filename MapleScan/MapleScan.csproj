@@ -9,7 +9,7 @@
     <ApplicationIcon>Images\maple.ico</ApplicationIcon>
     <RootNamespace>MapleScan</RootNamespace>
     <AssemblyName>MapleScan</AssemblyName>
-    <Version>1.0.0</Version>
+    <Version>1.1.0</Version>
     <Product>MapleScan</Product>
     <Description>Desktop scanner bridge for MapleKiosk DocFlow</Description>
     <Company>SPC</Company>

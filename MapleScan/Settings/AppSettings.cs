@@ -17,4 +17,28 @@ public sealed class AppSettings
 
     /// <summary>Pre-fills the Originator email on every scan.</summary>
     public string DefaultOriginatorEmail { get; set; } = "";
+
+    /// <summary>
+    /// Folder that "Save PDF" writes to. Empty means the default,
+    /// <c>Documents\MapleScan</c> — see <see cref="ResolvePdfOutputFolder"/>.
+    /// </summary>
+    public string PdfOutputFolder { get; set; } = "";
+
+    public static string DefaultPdfOutputFolder =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "MapleScan");
+
+    public string ResolvePdfOutputFolder() =>
+        string.IsNullOrWhiteSpace(PdfOutputFolder) ? DefaultPdfOutputFolder : PdfOutputFolder;
+
+    /// <summary>Per-window size and position, keyed by form name.</summary>
+    public Dictionary<string, WindowPlacement> WindowPlacements { get; set; } = new();
+}
+
+public sealed class WindowPlacement
+{
+    public int X { get; set; }
+    public int Y { get; set; }
+    public int Width { get; set; }
+    public int Height { get; set; }
+    public bool Maximized { get; set; }
 }

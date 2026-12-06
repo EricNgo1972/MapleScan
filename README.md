@@ -43,6 +43,23 @@ list is cached locally so it works even if the server is briefly unreachable.
 6. **Upload** — MapleScan stitches the pages into a PDF and posts it to
    DocFlow. On success it shows the document ID and a clickable tracking
    link.
+   If the upload fails, MapleScan saves the PDF to its local outbox and keeps
+   retrying in the background the next time the app is open.
+7. **Outbox** — review pending uploads, retry a selected document immediately,
+   open its PDF, or remove it from the retry queue.
+
+### Scan bills straight to PDF (no upload)
+
+Use this to digitise a stack of bills locally — no server or originator email
+needed.
+
+1. **Scan** every page of the first bill (one click per page).
+2. **Save PDF** — writes those pages as one multi-page PDF named
+   `Bill-yyyy-MM-dd-HHmmss.pdf` and clears the strip.
+3. Repeat for the next bill. Click **Open PDF folder** to see the files.
+
+PDFs go to `Documents\MapleScan` unless you choose another folder under
+**Settings → Save PDF folder**.
 
 ### Troubleshooting
 
@@ -51,6 +68,7 @@ list is cached locally so it works even if the server is briefly unreachable.
 | `No WIA scanner was found.` | Scanner not powered on, USB unplugged, or driver not installed. |
 | `API key was rejected.` | Key was rotated on the server. Open DocFlow → Desktop scanner setup, copy the new key, paste it into MapleScan → Settings. |
 | `Couldn't reach the server` | Wrong **Server URL**, machine offline, or firewall blocking outbound HTTP. |
+| Upload failed and was saved to the outbox | MapleScan kept the scanned PDF locally and will retry with the current Settings every 30 seconds while open. |
 | Upload returns 400 "originatorEmail is required" | Fill the **Originator email** field; the server rejects empty values. |
 | Document types dropdown is empty | First-time launch with no server connection — finish Settings first, click **Refresh document types**, the list will populate. |
 
@@ -133,6 +151,7 @@ same pipeline as uploads and mobile photos.
 |---|---|
 | `%APPDATA%\MapleScan\settings.json` | Server URL, API key, default originator |
 | `%APPDATA%\MapleScan\document-types.json` | Cached catalogue + version stamp |
+| `%APPDATA%\MapleScan\outbox\*.json` / `*.pdf` | Pending scans waiting for retry |
 
 Both are plain JSON; safe to inspect or hand-edit.
 

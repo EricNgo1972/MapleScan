@@ -21,6 +21,8 @@ public sealed class SettingsForm : Form
     private readonly CheckBox _revealKey = new() { Text = "Show", AutoSize = true, Margin = new Padding(12, 4, 0, 0) };
     private readonly TextBox _defaultName = new();
     private readonly TextBox _defaultEmail = new();
+    private readonly TextBox _pdfFolder = new();
+    private readonly Button _browsePdfFolder = new() { Text = "Browse…", AutoSize = true, Margin = new Padding(8, 0, 0, 0), Padding = new Padding(8, 0, 8, 0) };
     private readonly Button _testBtn = new() { Text = "Test connection", AutoSize = true, MinimumSize = new Size(160, 36), Margin = new Padding(0, 0, 12, 0), Padding = new Padding(8, 4, 8, 4) };
     private readonly Button _refreshBtn = new() { Text = "Refresh document types", AutoSize = true, MinimumSize = new Size(200, 36), Margin = new Padding(0, 0, 12, 0), Padding = new Padding(8, 4, 8, 4) };
     private readonly Label _testStatus = new() { AutoSize = true, Margin = new Padding(0, 8, 0, 0) };
@@ -38,6 +40,8 @@ public sealed class SettingsForm : Form
             ApiKey = current.ApiKey,
             DefaultOriginatorName = current.DefaultOriginatorName,
             DefaultOriginatorEmail = current.DefaultOriginatorEmail,
+            PdfOutputFolder = current.PdfOutputFolder,
+            WindowPlacements = new Dictionary<string, WindowPlacement>(current.WindowPlacements),
         };
 
         Text = "MapleScan — Settings";
@@ -45,8 +49,8 @@ public sealed class SettingsForm : Form
         Icon = IconLoader.LoadAppIcon();
         // Large enough to fit every field at the configured font without
         // clipping; resizable so high-DPI users can still grow if needed.
-        ClientSize = new Size(720, 740);
-        MinimumSize = new Size(720, 740);
+        ClientSize = new Size(720, 840);
+        MinimumSize = new Size(720, 840);
         StartPosition = FormStartPosition.CenterParent;
         FormBorderStyle = FormBorderStyle.Sizable;
         MinimizeBox = false;
@@ -55,6 +59,7 @@ public sealed class SettingsForm : Form
         CancelButton = _cancel;
 
         AttachButtonIcons();
+        WindowPlacementManager.Attach(this, Result, nameof(SettingsForm), JsonSettingsStore.Save);
         BuildLayout();
         WireEvents();
         ApplyToControls();
@@ -139,6 +144,28 @@ public sealed class SettingsForm : Form
         col.Controls.Add(_defaultEmail);
         col.Controls.Add(NewHelp("Pre-fills every scan; staff can still override per-scan."));
 
+        col.Controls.Add(NewLabel("Save PDF folder"));
+        var folderRow = new TableLayoutPanel
+        {
+            ColumnCount = 2,
+            RowCount = 1,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Margin = FieldMargin,
+            Anchor = AnchorStyles.Left | AnchorStyles.Right,
+        };
+        folderRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+        folderRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        folderRow.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        _pdfFolder.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+        _pdfFolder.Margin = new Padding(0);
+        _pdfFolder.PlaceholderText = AppSettings.DefaultPdfOutputFolder;
+        folderRow.Controls.Add(_pdfFolder, 0, 0);
+        _browsePdfFolder.Anchor = AnchorStyles.Left | AnchorStyles.Top | AnchorStyles.Bottom;
+        folderRow.Controls.Add(_browsePdfFolder, 1, 0);
+        col.Controls.Add(folderRow);
+        col.Controls.Add(NewHelp("Where \"Save PDF\" writes scanned documents. Leave blank for Documents\\MapleScan."));
+
         // Test connection block
         var spacer1 = new Panel { Height = 18, Width = 1, Margin = new Padding(0) };
         col.Controls.Add(spacer1);
@@ -210,6 +237,7 @@ public sealed class SettingsForm : Form
         _testBtn.Click += async (_, _) => await TestAsync();
         _refreshBtn.Click += async (_, _) => await RefreshAsync();
         _ok.Click += (_, _) => CommitToResult();
+        _browsePdfFolder.Click += (_, _) => BrowsePdfFolder();
     }
 
     private void ApplyToControls()
@@ -218,6 +246,21 @@ public sealed class SettingsForm : Form
         _apiKey.Text = Result.ApiKey;
         _defaultName.Text = Result.DefaultOriginatorName;
         _defaultEmail.Text = Result.DefaultOriginatorEmail;
+        _pdfFolder.Text = Result.PdfOutputFolder;
+    }
+
+    private void BrowsePdfFolder()
+    {
+        using var dlg = new FolderBrowserDialog
+        {
+            Description = "Folder for saved PDFs",
+            UseDescriptionForTitle = true,
+            ShowNewFolderButton = true,
+        };
+        var current = string.IsNullOrWhiteSpace(_pdfFolder.Text) ? AppSettings.DefaultPdfOutputFolder : _pdfFolder.Text.Trim();
+        if (Directory.Exists(current)) dlg.SelectedPath = current;
+        if (dlg.ShowDialog(this) == DialogResult.OK)
+            _pdfFolder.Text = dlg.SelectedPath;
     }
 
     private void CommitToResult()
@@ -226,6 +269,7 @@ public sealed class SettingsForm : Form
         Result.ApiKey = _apiKey.Text.Trim();
         Result.DefaultOriginatorName = _defaultName.Text.Trim();
         Result.DefaultOriginatorEmail = _defaultEmail.Text.Trim();
+        Result.PdfOutputFolder = _pdfFolder.Text.Trim();
     }
 
     private async Task TestAsync()
