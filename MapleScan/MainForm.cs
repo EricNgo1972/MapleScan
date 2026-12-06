@@ -19,6 +19,9 @@ public sealed class MainForm : Form
     private AppSettings _settings;
     private DocumentTypeCache _catalogue;
     private ScanSession? _session;
+    private readonly OutboxStore _outbox = new();
+    private readonly SemaphoreSlim _outboxRetryGate = new(1, 1);
+    private readonly System.Windows.Forms.Timer _outboxRetryTimer = new() { Interval = 30_000 };
 
     private readonly IScanDevice _scanner = new WiaScanDevice();
 
@@ -48,6 +51,18 @@ public sealed class MainForm : Form
         Height = 48,
         Font = new Font("Segoe UI", 11F, FontStyle.Bold),
     };
+    private readonly Button _savePdfBtn = new()
+    {
+        Text = "Save PDF",
+        AutoSize = false,
+        Height = 40,
+    };
+    private readonly Button _outboxBtn = new()
+    {
+        Text = "Outbox",
+        AutoSize = false,
+        Height = 40,
+    };
     private readonly Label _statusLabel = new() { AutoSize = true, MaximumSize = new Size(RightPanelWidth - 40, 0) };
     private readonly LinkLabel _trackLink = new() { AutoSize = true, Visible = false, MaximumSize = new Size(RightPanelWidth - 40, 0) };
 
@@ -62,16 +77,19 @@ public sealed class MainForm : Form
 
         _settings = JsonSettingsStore.Load();
         _catalogue = DocumentTypeCache.Load();
+        WindowPlacementManager.Attach(this, _settings, nameof(MainForm), JsonSettingsStore.Save);
 
         BuildLayout();
         WireEvents();
         ApplySettingsToForm();
         RefreshDocTypeBox();
         UpdateButtons();
+        UpdateOutboxStatus();
 
         // Fire-and-forget background fetch so the dropdown populates as soon
         // as possible without blocking the UI.
         _ = RefreshCatalogueAsync(silent: true);
+        _ = RetryOutboxAsync(silent: true);
     }
 
     private void BuildLayout()
@@ -159,6 +177,26 @@ public sealed class MainForm : Form
         _uploadBtn.Padding = new Padding(12, 0, 12, 0);
         right.Controls.Add(_uploadBtn);
 
+        // Local-only path: write the current pages as one PDF into the
+        // configured folder and clear the strip for the next document.
+        _savePdfBtn.Width = RightPanelWidth - 40;
+        _savePdfBtn.Margin = new Padding(0, 0, 0, 12);
+        _savePdfBtn.Image = IconLoader.Load("OpenJobs", 18);
+        _savePdfBtn.ImageAlign = ContentAlignment.MiddleLeft;
+        _savePdfBtn.TextAlign = ContentAlignment.MiddleCenter;
+        _savePdfBtn.TextImageRelation = TextImageRelation.ImageBeforeText;
+        _savePdfBtn.Padding = new Padding(12, 0, 12, 0);
+        right.Controls.Add(_savePdfBtn);
+
+        _outboxBtn.Width = RightPanelWidth - 40;
+        _outboxBtn.Margin = new Padding(0, 0, 0, 12);
+        _outboxBtn.Image = IconLoader.Load("Outbox", 18);
+        _outboxBtn.ImageAlign = ContentAlignment.MiddleLeft;
+        _outboxBtn.TextAlign = ContentAlignment.MiddleCenter;
+        _outboxBtn.TextImageRelation = TextImageRelation.ImageBeforeText;
+        _outboxBtn.Padding = new Padding(12, 0, 12, 0);
+        right.Controls.Add(_outboxBtn);
+
         _statusLabel.Margin = new Padding(0, 12, 0, 4);
         right.Controls.Add(_statusLabel);
 
@@ -211,13 +249,23 @@ public sealed class MainForm : Form
         _btnSettings.Click   += (_, _) => OpenSettings();
         _btnAbout.Click      += (_, _) => ShowAbout();
         _uploadBtn.Click     += async (_, _) => await UploadAsync();
+        _savePdfBtn.Click    += async (_, _) => await SavePdfAsync();
+        _outboxBtn.Click     += (_, _) => OpenOutbox();
         _pagesList.SelectedIndexChanged += (_, _) => UpdatePreview();
         _trackLink.LinkClicked += (_, e) =>
         {
-            if (e.Link?.LinkData is string url) OpenInBrowser(url);
+            // Holds either a tracking URL or a local folder path; the shell
+            // opens both.
+            if (e.Link?.LinkData is string target) OpenInBrowser(target);
         };
         _originatorEmail.TextChanged += (_, _) => UpdateButtons();
-        FormClosing += (_, _) => _session?.Dispose();
+        _outboxRetryTimer.Tick += async (_, _) => await RetryOutboxAsync(silent: true);
+        _outboxRetryTimer.Start();
+        FormClosing += (_, _) =>
+        {
+            _outboxRetryTimer.Stop();
+            _session?.Dispose();
+        };
     }
 
     private void ApplySettingsToForm()
@@ -245,15 +293,8 @@ public sealed class MainForm : Form
 
     private async Task ScanAsync()
     {
-        if (string.IsNullOrWhiteSpace(_settings.ServerUrl) || string.IsNullOrWhiteSpace(_settings.ApiKey))
-        {
-            MessageBox.Show(this,
-                "Open Settings and paste the Server URL and API key from the DocFlow Desktop scanner setup page.",
-                "MapleScan", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            OpenSettings();
-            return;
-        }
-
+        // No server check here: scanning straight to local PDFs (Save PDF)
+        // works without DocFlow configured. Upload checks it instead.
         // Single-button model: each click captures another page and appends
         // it to the session. To start a new document, finish uploading or
         // hit Remove on the existing pages — there's no "start over" button
@@ -374,6 +415,23 @@ public sealed class MainForm : Form
         }
     }
 
+    private void OpenOutbox()
+    {
+        _outboxRetryTimer.Stop();
+        try
+        {
+            using var dlg = new OutboxForm(_settings, _outbox);
+            dlg.ShowDialog(this);
+            UpdateOutboxButton();
+            UpdateOutboxStatus();
+        }
+        finally
+        {
+            _outboxRetryTimer.Start();
+            _ = RetryOutboxAsync(silent: true);
+        }
+    }
+
     private void ShowAbout()
     {
         var version = typeof(MainForm).Assembly.GetName().Version?.ToString() ?? "1.0.0";
@@ -393,6 +451,15 @@ public sealed class MainForm : Form
         if (string.IsNullOrWhiteSpace(_originatorEmail.Text))
         {
             SetStatus("Originator email is required.");
+            return;
+        }
+        if (string.IsNullOrWhiteSpace(_settings.ServerUrl) || string.IsNullOrWhiteSpace(_settings.ApiKey))
+        {
+            MessageBox.Show(this,
+                "Open Settings and paste the Server URL and API key from the DocFlow Desktop scanner setup page.\n\n" +
+                "To keep the scan locally instead, use Save PDF.",
+                "MapleScan", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            OpenSettings();
             return;
         }
 
@@ -418,35 +485,22 @@ public sealed class MainForm : Form
 
             if (!result.Ok)
             {
-                SetStatus($"Upload failed: {result.Error}");
+                QueueCurrentScanForRetry(pdfPath, fileName, email, name, docType, notes, result.Error);
                 return;
             }
 
-            SetStatus($"Submitted as {result.DocumentId}. The originator will receive a tracking email.");
-            if (!string.IsNullOrEmpty(result.TrackingUrl))
-            {
-                _trackLink.Text = "Track this document";
-                _trackLink.Links.Clear();
-                _trackLink.Links.Add(0, _trackLink.Text.Length, result.TrackingUrl);
-                _trackLink.Visible = true;
-            }
-
-            // Reset for the next scan; the WorkingFolder gets disposed.
-            _session.Dispose();
-            _session = null;
-            _pagesList.Items.Clear();
-            _thumbs.Images.Clear();
-            _preview.Image?.Dispose();
-            _preview.Image = null;
-            _notesBox.Clear();
-            UpdateButtons();
+            FinishSuccessfulUpload(result);
 
             // Opportunistic catalogue refresh after a successful submit.
             _ = RefreshCatalogueAsync(silent: true);
+            _ = RetryOutboxAsync(silent: true);
         }
         catch (Exception ex)
         {
-            SetStatus($"Upload failed: {ex.Message}");
+            if (File.Exists(pdfPath))
+                QueueCurrentScanForRetry(pdfPath, fileName, email, name, docType, notes, ex.Message);
+            else
+                SetStatus($"Upload failed: {ex.Message}");
         }
         finally
         {
@@ -454,6 +508,195 @@ public sealed class MainForm : Form
             _uploadBtn.Enabled = true;
             UpdateButtons();
         }
+    }
+
+    private async Task SavePdfAsync()
+    {
+        if (_session is null || _session.Count == 0)
+        {
+            SetStatus("Scan at least one page first.");
+            return;
+        }
+
+        var folder = _settings.ResolvePdfOutputFolder();
+        var pageCount = _session.Count;
+        UseWaitCursor = true;
+        _savePdfBtn.Enabled = false;
+        _uploadBtn.Enabled = false;
+        try
+        {
+            Directory.CreateDirectory(folder);
+            var pdfPath = NextAvailablePdfPath(folder, $"Bill-{DateTime.Now:yyyy-MM-dd-HHmmss}");
+            var title = Path.GetFileNameWithoutExtension(pdfPath);
+
+            SetStatus("Saving PDF…");
+            await PdfMerger.MergeAsync(_session.PagePaths, pdfPath, title, CancellationToken.None);
+
+            ResetCurrentScan(clearNotes: false);
+            SetStatus($"Saved {Path.GetFileName(pdfPath)} ({pageCount} page{(pageCount == 1 ? "" : "s")}). Scan the next document.");
+            _trackLink.Links.Clear();
+            _trackLink.Text = "Open PDF folder";
+            _trackLink.Links.Add(0, _trackLink.Text.Length, folder);
+            _trackLink.Visible = true;
+        }
+        catch (Exception ex)
+        {
+            // Pages stay in the strip so nothing is lost; the user can fix the
+            // folder in Settings and try again.
+            SetStatus($"Save failed: {ex.Message}");
+        }
+        finally
+        {
+            UseWaitCursor = false;
+            UpdateButtons();
+        }
+    }
+
+    private static string NextAvailablePdfPath(string folder, string baseName)
+    {
+        var path = Path.Combine(folder, baseName + ".pdf");
+        for (var n = 2; File.Exists(path); n++)
+            path = Path.Combine(folder, $"{baseName}-{n}.pdf");
+        return path;
+    }
+
+    private void QueueCurrentScanForRetry(
+        string pdfPath,
+        string fileName,
+        string email,
+        string name,
+        string docType,
+        string notes,
+        string error)
+    {
+        try
+        {
+            _outbox.Enqueue(pdfPath, fileName, email, name, docType, notes);
+            ResetCurrentScan(clearNotes: true);
+            UpdateOutboxButton();
+            SetStatus($"Upload failed and was saved to the outbox. MapleScan will keep retrying. Last error: {error}");
+            _ = RetryOutboxAsync(silent: true);
+        }
+        catch (Exception ex)
+        {
+            SetStatus($"Upload failed: {error}. Could not save to outbox: {ex.Message}");
+        }
+    }
+
+    private void FinishSuccessfulUpload(DocFlowClient.UploadResult result)
+    {
+        SetStatus($"Submitted as {result.DocumentId}. The originator will receive a tracking email.");
+        ShowTrackingLink(result.TrackingUrl);
+        ResetCurrentScan(clearNotes: true);
+    }
+
+    private void ShowTrackingLink(string? trackingUrl)
+    {
+        _trackLink.Visible = false;
+        _trackLink.Links.Clear();
+
+        if (!string.IsNullOrEmpty(trackingUrl))
+        {
+            _trackLink.Text = "Track this document";
+            _trackLink.Links.Add(0, _trackLink.Text.Length, trackingUrl);
+            _trackLink.Visible = true;
+        }
+    }
+
+    private void ResetCurrentScan(bool clearNotes)
+    {
+        _session?.Dispose();
+        _session = null;
+        _pagesList.Items.Clear();
+        _thumbs.Images.Clear();
+        _preview.Image?.Dispose();
+        _preview.Image = null;
+        if (clearNotes) _notesBox.Clear();
+        UpdateButtons();
+    }
+
+    private async Task RetryOutboxAsync(bool silent)
+    {
+        if (!await _outboxRetryGate.WaitAsync(0)) return;
+
+        try
+        {
+            if (string.IsNullOrWhiteSpace(_settings.ServerUrl) || string.IsNullOrWhiteSpace(_settings.ApiKey))
+            {
+                UpdateOutboxStatus();
+                return;
+            }
+
+            var dueItems = _outbox.LoadAll()
+                .Where(i => i.NextAttemptUtc <= DateTime.UtcNow)
+                .ToList();
+
+            if (dueItems.Count == 0)
+            {
+                UpdateOutboxStatus();
+                return;
+            }
+
+            using var client = new DocFlowClient(_settings);
+            foreach (var item in dueItems)
+            {
+                if (!File.Exists(item.PdfPath))
+                {
+                    _outbox.MarkFailed(item, "Pending PDF is missing.");
+                    continue;
+                }
+
+                if (!silent) SetStatus($"Retrying pending upload {item.FileName}…");
+
+                var result = await client.UploadScanAsync(
+                    item.PdfPath,
+                    item.FileName,
+                    item.OriginatorEmail,
+                    item.OriginatorName,
+                    item.DeclaredDocType,
+                    item.Notes,
+                    CancellationToken.None);
+
+                if (result.Ok)
+                {
+                    _outbox.Remove(item);
+                    UpdateOutboxButton();
+                    SetStatus($"Pending upload submitted as {result.DocumentId}.");
+                    ShowTrackingLink(result.TrackingUrl);
+                }
+                else
+                {
+                    _outbox.MarkFailed(item, result.Error);
+                    if (!silent) SetStatus($"Pending upload still failed: {result.Error}");
+                    break;
+                }
+            }
+
+            UpdateOutboxStatus();
+        }
+        catch (Exception ex)
+        {
+            if (!silent) SetStatus($"Outbox retry failed: {ex.Message}");
+            UpdateOutboxStatus();
+        }
+        finally
+        {
+            _outboxRetryGate.Release();
+        }
+    }
+
+    private void UpdateOutboxStatus()
+    {
+        var pending = _outbox.CountPending();
+        if (pending > 0 && string.IsNullOrWhiteSpace(_statusLabel.Text))
+            SetStatus($"{pending} pending upload{(pending == 1 ? "" : "s")} in outbox.");
+        UpdateOutboxButton();
+    }
+
+    private void UpdateOutboxButton()
+    {
+        var pending = _outbox.CountPending();
+        _outboxBtn.Text = pending == 0 ? "Outbox" : $"Outbox ({pending})";
     }
 
     public async Task RefreshCatalogueAsync(bool silent)
@@ -496,6 +739,7 @@ public sealed class MainForm : Form
         _btnUp.Enabled = hasPages;
         _btnDown.Enabled = hasPages;
         _uploadBtn.Enabled = hasPages && !string.IsNullOrWhiteSpace(_originatorEmail.Text);
+        _savePdfBtn.Enabled = hasPages;
     }
 
     private void SetStatus(string text)
